@@ -18,6 +18,9 @@ MAUMIS is independent of VAUIL, VAUMIS accounts and commercial services. VAUIL w
 
 English normative documentation and Persian support are proposed. Apache-2.0 is proposed; verify licensing before distributing code. No mandatory telemetry or cloud service.
 
+- [Persian foundation](docs/fa/FOUNDATION.md)
+- [Development handoff](docs/HANDOFF.md)
+
 ## Original repository description
 # MAUMIS
 Universal, secure, high-performance semantic communication protocol and language for artificial intelligence systems.
