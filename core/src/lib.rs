@@ -7,3 +7,5 @@ pub mod policy;
 pub mod semantic;
 
 pub mod typed;
+
+pub mod typed_gateway;
