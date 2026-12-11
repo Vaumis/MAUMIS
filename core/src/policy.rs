@@ -8,10 +8,14 @@ pub struct Gateway {
 }
 impl Gateway {
     pub fn grant(&mut self,sender:String,recipient:String,tasks:u32)->Result<(),&'static str>{
-        if sender.is_empty()||recipient.is_empty()||sender.len()>128||recipient.len()>128||tasks>4096{return Err("invalid grant");}
+        if !crate::message::identifier(&sender)||!crate::message::identifier(&recipient)||tasks==0||tasks>4096{return Err("invalid grant");}
         let key=(sender,recipient);
         if !self.grants.contains_key(&key)&&self.grants.len()>=4096{return Err("grant capacity");}
         self.grants.insert(key,tasks);Ok(())
+    }
+    /// Revokes future task admissions; existing tasks retain their lifecycle.
+    pub fn revoke(&mut self,sender:&str,recipient:&str)->bool{
+        self.grants.remove(&(sender.to_owned(),recipient.to_owned())).is_some()
     }
     pub fn accept(&mut self,principal:&str,m:&Envelope)->Result<(),&'static str>{
         m.validate()?;
