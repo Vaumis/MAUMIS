@@ -8,6 +8,10 @@ pub struct Budget {
 pub enum Payload {
     Task { objective: String, constraints: Vec<String>, budget: Budget },
     Result { summary: String, evidence: Vec<String> },
+    Review { feedback: String },
+    Clarification { question: String },
+    Cancel { reason: String },
+    Error { description: String },
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum ValidationError { Text, Count, Budget, Total }
@@ -22,7 +26,7 @@ fn check_text(s: &str, total: &mut usize) -> Result<(), ValidationError> {
 impl Payload {
     pub fn validate(&self) -> Result<(), ValidationError> {
         let mut total = 0;
-        let (text, items) = match self {
+        let (text, items): (&str, &[String]) = match self {
             Self::Task { objective, constraints, budget } => {
                 if budget.max_tokens == 0 || budget.max_millis == 0 {
                     return Err(ValidationError::Budget);
@@ -30,6 +34,10 @@ impl Payload {
                 (objective, constraints)
             }
             Self::Result { summary, evidence } => (summary, evidence),
+            Self::Review { feedback } => (feedback, &[]),
+            Self::Clarification { question } => (question, &[]),
+            Self::Cancel { reason } => (reason, &[]),
+            Self::Error { description } => (description, &[]),
         };
         if items.len() > 32 { return Err(ValidationError::Count); }
         check_text(text, &mut total)?;
