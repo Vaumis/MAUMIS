@@ -11,7 +11,7 @@ pub struct Envelope {
     pub kind:Kind,
     pub payload:Vec<u8>,
 }
-fn identifier(s:&str)->bool {
+pub(crate) fn identifier(s:&str)->bool {
     !s.is_empty() && s.len()<=128 && s.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_'|b'.'|b':'))
 }
 impl Envelope {
