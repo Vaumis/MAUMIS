@@ -17,7 +17,7 @@ fn read_text(input: &mut &[u8]) -> Result<String, &'static str> {
 pub fn encode(payload: &Payload) -> Result<Vec<u8>, &'static str> {
     payload.validate().map_err(|_| "invalid semantic payload")?;
     let mut out = vec![1];
-    let (text, items) = match payload {
+    let (text, items): (&str, &[String]) = match payload {
         Payload::Task { objective, constraints, budget } => {
             out.push(0);
             out.extend_from_slice(&budget.max_tokens.to_be_bytes());
@@ -25,6 +25,10 @@ pub fn encode(payload: &Payload) -> Result<Vec<u8>, &'static str> {
             (objective, constraints)
         }
         Payload::Result { summary, evidence } => { out.push(1); (summary, evidence) }
+        Payload::Review { feedback } => { out.push(2); (feedback, &[]) }
+        Payload::Clarification { question } => { out.push(3); (question, &[]) }
+        Payload::Cancel { reason } => { out.push(4); (reason, &[]) }
+        Payload::Error { description } => { out.push(5); (description, &[]) }
     };
     put_text(&mut out,text);
     out.push(items.len() as u8);
@@ -40,18 +44,26 @@ pub fn decode(mut input: &[u8]) -> Result<Payload, &'static str> {
             max_tokens: u32::from_be_bytes(take(&mut input,4)?.try_into().map_err(|_| "tokens")?),
             max_millis: u64::from_be_bytes(take(&mut input,8)?.try_into().map_err(|_| "time")?),
         }),
-        1 => None,
+        1..=5 => None,
         _ => return Err("semantic kind"),
     };
     let text = read_text(&mut input)?;
     let count = take(&mut input,1)?[0] as usize;
+    if kind >= 2 && count != 0 { return Err("unexpected items"); }
     if count > 32 { return Err("item limit"); }
     let mut items = Vec::with_capacity(count);
     for _ in 0..count { items.push(read_text(&mut input)?); }
     if !input.is_empty() { return Err("trailing bytes"); }
     let payload = match budget {
         Some(budget) => Payload::Task { objective: text, constraints: items, budget },
-        None => Payload::Result { summary: text, evidence: items },
+        None => match kind {
+            1 => Payload::Result { summary: text, evidence: items },
+            2 => Payload::Review { feedback: text },
+            3 => Payload::Clarification { question: text },
+            4 => Payload::Cancel { reason: text },
+            5 => Payload::Error { description: text },
+            _ => return Err("semantic kind"),
+        },
     };
     payload.validate().map_err(|_| "invalid semantic payload")?;
     Ok(payload)
@@ -60,7 +72,11 @@ pub fn validate_envelope(envelope: &Envelope) -> Result<Payload, &'static str> {
     envelope.validate()?;
     let payload = decode(&envelope.payload)?;
     match (&envelope.kind, &payload) {
-        (Kind::Task, Payload::Task { .. }) | (Kind::Result, Payload::Result { .. }) => Ok(payload),
+        (Kind::Task, Payload::Task { .. }) | (Kind::Result, Payload::Result { .. })
+        | (Kind::Review, Payload::Review { .. })
+        | (Kind::Clarification, Payload::Clarification { .. })
+        | (Kind::Cancel, Payload::Cancel { .. })
+        | (Kind::Error, Payload::Error { .. }) => Ok(payload),
         _ => Err("semantic kind mismatch"),
     }
 }
