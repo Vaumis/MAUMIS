@@ -6,6 +6,7 @@ impl TypedGateway {
     pub fn grant(&mut self, sender: String, recipient: String, tasks: u32) -> Result<(), &'static str> {
         self.inner.grant(sender, recipient, tasks)
     }
+    pub fn revoke(&mut self, sender: &str, recipient: &str) -> bool { self.inner.revoke(sender, recipient) }
     pub fn accept(&mut self, principal: &str, envelope: &Envelope) -> Result<Payload, &'static str> {
         if principal != envelope.sender { return Err("principal mismatch"); }
         let payload = typed::validate_envelope(envelope)?;
