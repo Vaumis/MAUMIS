@@ -1,0 +1,6 @@
+# Prototype migration — in progress
+Source: Vaumis/VAUIL PR #5, head 26c2ab8656d43540afbd086e21d56316638cba96, base d5cbce1f73364969c5d241561e857b9ced929107. Comparison: 10 commits, seven changed files. Owner authorized migration and Apache-2.0; license text and contributor review pending.
+
+Imported unchanged: native/src/{message,session,policy}.rs to core/src/, including inline tests. Source blob IDs respectively 967d9229c7211ae04dbfe5ba96d7e8e75ed261aa, 7f9c1cd26d824e56ee9075d03d98cee4c9d67d6f, dd38a17a227ed3c7288aaf8279940866899885f1. Original history remains in VAUIL. The three module declarations from native/src/lib.rs are reproduced in a standalone library; unrelated compiler code stays in VAUIL. Source Cargo manifest has no dependencies. RFC 0007, FOUNDATION and ROADMAP communication requirements are represented in MAUMIS foundation documents; detailed traceability review pending.
+
+Legacy VAIL encoding is experimental; opaque payloads, caller-supplied principal, in-memory replay and quotas are not production security. No tests executed yet. No deletion or cleanup authorized until review and conformance evidence. VAUIL integration must use a versioned contract; no mandatory dependency in either direction.

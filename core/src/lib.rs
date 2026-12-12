@@ -1,0 +1,11 @@
+//! Experimental independent MAUMIS protocol core; not production security.
+#![forbid(unsafe_code)]
+pub mod message;
+pub mod session;
+pub mod policy;
+
+pub mod semantic;
+
+pub mod typed;
+
+pub mod typed_gateway;
