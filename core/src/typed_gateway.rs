@@ -6,6 +6,10 @@ impl TypedGateway {
     pub fn grant(&mut self, sender: String, recipient: String, tasks: u32) -> Result<(), &'static str> {
         self.inner.grant(sender, recipient, tasks)
     }
+    /// Only the trusted host may issue admission grants.
+    pub fn grant_for(&mut self, sender: String, recipient: String, tasks: u32, ttl: std::time::Duration) -> Result<(), &'static str> {
+        self.inner.grant_for(sender, recipient, tasks, ttl)
+    }
     pub fn revoke(&mut self, sender: &str, recipient: &str) -> bool { self.inner.revoke(sender, recipient) }
     pub fn accept(&mut self, principal: &str, envelope: &Envelope) -> Result<Payload, &'static str> {
         if principal != envelope.sender { return Err("principal mismatch"); }
