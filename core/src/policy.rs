@@ -11,6 +11,11 @@ pub struct Gateway {
     grants:BTreeMap<(String,String),Grant>,
 }
 impl Gateway {
+    /// Restore trusted session metadata only. All admission grants must be reissued.
+    pub fn restore_trusted(checkpoint: &[u8]) -> Result<Self, &'static str> {
+        Ok(Self { session: Session::restore_trusted(checkpoint)?, grants: BTreeMap::new() })
+    }
+    pub fn checkpoint(&self) -> Vec<u8> { self.session.checkpoint() }
     pub fn grant(&mut self,sender:String,recipient:String,tasks:u32)->Result<(),&'static str>{
         self.grant_for(sender, recipient, tasks, DEFAULT_GRANT_TTL)
     }
