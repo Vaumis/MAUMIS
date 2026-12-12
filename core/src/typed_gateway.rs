@@ -3,6 +3,11 @@ use crate::{message::Envelope, policy::Gateway, semantic::Payload, session::Stat
 #[derive(Default)]
 pub struct TypedGateway { inner: Gateway }
 impl TypedGateway {
+    /// Restore trusted session metadata only. Host must authenticate the checkpoint and prevent rollback.
+    pub fn restore_trusted(checkpoint: &[u8]) -> Result<Self, &'static str> {
+        Ok(Self { inner: Gateway::restore_trusted(checkpoint)? })
+    }
+    pub fn checkpoint(&self) -> Vec<u8> { self.inner.checkpoint() }
     pub fn grant(&mut self, sender: String, recipient: String, tasks: u32) -> Result<(), &'static str> {
         self.inner.grant(sender, recipient, tasks)
     }
