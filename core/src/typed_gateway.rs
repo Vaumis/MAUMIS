@@ -3,6 +3,10 @@ use crate::{message::Envelope, policy::Gateway, semantic::Payload, session::Stat
 #[derive(Default)]
 pub struct TypedGateway { inner: Gateway }
 impl TypedGateway {
+    /// Private to the crate: used only to stage an admission before publication.
+    pub(crate) fn staged_copy(&self) -> Self {
+        Self { inner: self.inner.staged_copy() }
+    }
     /// Restore trusted session metadata only. Host must authenticate the checkpoint and prevent rollback.
     pub fn restore_trusted(checkpoint: &[u8]) -> Result<Self, &'static str> {
         Ok(Self { inner: Gateway::restore_trusted(checkpoint)? })
