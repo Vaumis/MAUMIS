@@ -21,3 +21,5 @@ pub mod generation_gateway;
 pub mod anchored_gateway;
 
 pub mod file_anchor;
+
+pub mod authenticated_gateway;
