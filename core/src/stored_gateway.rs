@@ -40,6 +40,10 @@ pub struct StoredGateway {
 }
 impl StoredGateway {
     pub(crate) fn accepted_count(&self) -> usize { self.inner.accepted_count() }
+    pub(crate) fn checkpoint_bytes(&self) -> Result<Vec<u8>, AdmissionError> {
+        self.ensure_active()?;
+        Ok(self.inner.checkpoint())
+    }
     /// Start fresh ONLY if the host verified there is no existing session.
     pub fn new() -> Self { Self::default() }
 
