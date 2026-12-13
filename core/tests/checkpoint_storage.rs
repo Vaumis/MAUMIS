@@ -164,3 +164,78 @@ fn stored_result_not_completed_until_successful_publication_and_reload_rejects_r
         Err(AdmissionError::Rejected("no task grant"))));
     assert!(!unwanted.exists());
 }
+
+#[test]
+fn generations_advance_only_on_success_and_restore_exact_expected() {
+    use maumis_core::generation_gateway::{GenerationGateway, GenerationError};
+    use maumis_core::stored_gateway::AdmissionError;
+    let dir = TestDir::new();
+    let mut g = GenerationGateway::start_empty(&dir.0).unwrap();
+    assert_eq!(g.generation().unwrap(), 0);
+    assert!(matches!(g.accept("a", &task("t")), Err(GenerationError::Admission(AdmissionError::Rejected("no task grant")))));
+    assert_eq!(g.generation().unwrap(), 0);
+    g.grant("a".into(),"b".into(),1).unwrap();
+    assert_eq!(g.accept("a", &task("t")).unwrap().generation, 1);
+    assert_eq!(g.accept("b", &result()).unwrap().generation, 2);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
+    drop(g);
+    assert!(GenerationGateway::start_empty(&dir.0).is_err());
+    assert!(GenerationGateway::restore_expected(&dir.0, 1).is_err());
+    assert!(GenerationGateway::restore_expected(&dir.0, 3).is_err());
+    assert!(GenerationGateway::restore_expected(&dir.0, 4097).is_err());
+    let mut g = GenerationGateway::restore_expected(&dir.0, 2).unwrap();
+    assert_eq!(g.generation().unwrap(), 2);
+    assert_eq!(g.state("t").unwrap(), Some(State::Completed));
+    assert!(matches!(g.accept("b",&result()), Err(GenerationError::Admission(AdmissionError::Rejected("duplicate message")))));
+    assert_eq!(g.generation().unwrap(), 2);
+}
+
+#[test]
+fn renamed_old_snapshot_is_rejected_by_count_binding() {
+    use maumis_core::generation_gateway::GenerationGateway;
+    let dir = TestDir::new();
+    let mut g = GenerationGateway::start_empty(&dir.0).unwrap();
+    g.grant("a".into(),"b".into(),1).unwrap();
+    g.accept("a",&task("t")).unwrap();
+    g.accept("b",&result()).unwrap();
+    drop(g);
+    fs::copy(dir.0.join("checkpoint-0001.mmsc"),dir.0.join("checkpoint-0002.mmsc")).unwrap();
+    assert!(GenerationGateway::restore_expected(&dir.0, 2).is_err());
+}
+
+#[test]
+fn gap_or_tail_loss_at_trusted_generation_is_rejected() {
+    use maumis_core::generation_gateway::GenerationGateway;
+    let dir = TestDir::new();
+    let mut g = GenerationGateway::start_empty(&dir.0).unwrap();
+    g.grant("a".into(),"b".into(),1).unwrap();
+    g.accept("a",&task("t")).unwrap();
+    g.accept("b",&result()).unwrap();
+    drop(g);
+    let first = dir.0.join("checkpoint-0001.mmsc");
+    let second = dir.0.join("checkpoint-0002.mmsc");
+    let first_bytes = fs::read(&first).unwrap();
+    fs::remove_file(&first).unwrap();
+    assert!(GenerationGateway::restore_expected(&dir.0, 2).is_err());
+    fs::write(&first, first_bytes).unwrap();
+    fs::remove_file(&second).unwrap();
+    assert!(GenerationGateway::restore_expected(&dir.0, 2).is_err());
+}
+
+#[test]
+fn unexpected_stage_halts_live_gateway_and_prevents_automatic_resume() {
+    use maumis_core::generation_gateway::{GenerationGateway, GenerationError};
+    use maumis_core::stored_gateway::AdmissionError;
+    let dir = TestDir::new();
+    let mut g = GenerationGateway::start_empty(&dir.0).unwrap();
+    g.grant("a".into(),"b".into(),1).unwrap();
+    let stage = dir.0.join("checkpoint-0001.mmsc.maumis-stage");
+    fs::write(&stage, b"orphan").unwrap();
+    assert!(matches!(g.accept("a",&task("t")), Err(GenerationError::Inventory(_))));
+    assert!(g.is_halted());
+    assert!(!dir.0.join("checkpoint-0001.mmsc").exists());
+    assert!(GenerationGateway::start_empty(&dir.0).is_err());
+    fs::remove_file(stage).unwrap();
+    assert!(matches!(g.accept("a",&task("t")), Err(GenerationError::Admission(AdmissionError::Halted))));
+    assert!(matches!(g.state("t"), Err(AdmissionError::Halted)));
+}
