@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, time::{Duration, Instant}};
 /// Experimental default and ceiling for a task-admission grant.
 pub const DEFAULT_GRANT_TTL: Duration = Duration::from_secs(3600);
 pub const MAX_GRANT_TTL: Duration = Duration::from_secs(86400);
+#[derive(Clone)]
 struct Grant { remaining: u32, expires_at: Instant }
 #[derive(Default)]
 pub struct Gateway {
@@ -11,6 +12,10 @@ pub struct Gateway {
     grants:BTreeMap<(String,String),Grant>,
 }
 impl Gateway {
+    /// Keep original quota and monotonic grant expiry while staging a transaction.
+    pub(crate) fn staged_copy(&self) -> Self {
+        Self { session: self.session.staged_copy(), grants: self.grants.clone() }
+    }
     /// Restore trusted session metadata only. All admission grants must be reissued.
     pub fn restore_trusted(checkpoint: &[u8]) -> Result<Self, &'static str> {
         Ok(Self { session: Session::restore_trusted(checkpoint)?, grants: BTreeMap::new() })
