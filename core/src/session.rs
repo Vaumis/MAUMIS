@@ -46,7 +46,7 @@ fn lifecycle(){
 // Checkpoints contain identities and replay metadata, not payloads or grants.
 // Restore ONLY host-authenticated, rollback-protected bytes from trusted storage.
 const CHECKPOINT_MAGIC: &[u8; 5] = b"MMSC\x01";
-const MAX_CHECKPOINT: usize = 5 + 2 + 4096 * 129 + 2 + 4096 * (3 * 129 + 1);
+pub(crate) const MAX_CHECKPOINT: usize = 5 + 2 + 4096 * 129 + 2 + 4096 * (3 * 129 + 1);
 fn checkpoint_take<'a>(input: &mut &'a [u8], n: usize) -> Result<&'a [u8], &'static str> {
     if n > input.len() { return Err("truncated checkpoint"); }
     let (a,b) = input.split_at(n); *input = b; Ok(a)
