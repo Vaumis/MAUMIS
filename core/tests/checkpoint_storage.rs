@@ -441,3 +441,109 @@ mod file_anchor_tests {
         assert!(FileAnchor::open(&dir.0).is_err());
     }
 }
+
+mod auth_tests {
+    use super::*;
+    use maumis_core::{
+        authenticated_gateway::{authentication_transcript, AuthenticatedGateway, AuthenticationError, AuthenticationScope, PeerVerifier, VerifiedPeer, MAX_PROOF},
+        anchored_gateway::AnchoredGateway, file_anchor::FileAnchor,
+        transport::MAX_FRAME,
+    };
+    use std::{cell::Cell, io, rc::Rc};
+
+    // Exact-byte fixture, NOT a cryptographic proof mechanism.
+    struct FixtureVerifier {
+        expected: Vec<u8>,
+        claimed_scope: AuthenticationScope,
+        principal: &'static str,
+        calls: Rc<Cell<usize>>,
+    }
+    impl PeerVerifier for FixtureVerifier {
+        fn verify(&mut self, transcript: &[u8], proof: &[u8]) -> io::Result<VerifiedPeer> {
+            self.calls.set(self.calls.get()+1);
+            if transcript != self.expected.as_slice() || proof != b"fixture-proof" {
+                return Err(io::Error::other("fixture verification failed"));
+            }
+            VerifiedPeer::new(self.claimed_scope.clone(), self.principal).map_err(io::Error::other)
+        }
+    }
+    fn scope() -> AuthenticationScope { AuthenticationScope::new("tenant","session-1","gateway").unwrap() }
+    fn create(
+        checkpoints: &TestDir, records: &TestDir, expected: Vec<u8>,
+        claimed_scope: AuthenticationScope, principal: &'static str,
+    ) -> (AuthenticatedGateway<FileAnchor, FixtureVerifier>, Rc<Cell<usize>>) {
+        let calls = Rc::new(Cell::new(0));
+        let verifier = FixtureVerifier { expected, claimed_scope, principal, calls: calls.clone() };
+        let inner = AnchoredGateway::start_empty(&checkpoints.0, FileAnchor::provision_empty(&records.0).unwrap()).unwrap();
+        let mut g = AuthenticatedGateway::new(inner,scope(),verifier);
+        g.grant("a".into(),"b".into(),1).unwrap();
+        (g,calls)
+    }
+
+    #[test]
+    fn transcript_has_fixed_domain_lengths_and_exact_envelope() {
+        let scope = AuthenticationScope::new("t","s","g").unwrap();
+        let wire = b"VAIL\x01\x00\x00\x01t\x01a\x01b\x00\x00\x00\x00\x00";
+        assert_eq!(wire.len(),18);
+        let mut expected = b"MAUMIS-AUTH-V1\x00\x00\x01t\x00\x01s\x00\x01g\x00\x00\x00\x12".to_vec();
+        expected.extend_from_slice(wire);
+        assert_eq!(authentication_transcript(&scope,wire).unwrap(), expected);
+        assert!(AuthenticationScope::new("","s","g").is_err());
+        assert!(AuthenticationScope::new("t","s/a","g").is_err());
+        assert!(AuthenticationScope::new("t","s",&"x".repeat(129)).is_err());
+    }
+
+    #[test]
+    fn tamper_invalid_proof_and_bounds_cannot_consume_admission() {
+        let checkpoints = TestDir::new();
+        let records = TestDir::new();
+        let wire = task("t").encode().unwrap();
+        let (mut g,calls) = create(&checkpoints,&records,authentication_transcript(&scope(),&wire).unwrap(),scope(),"a");
+        assert!(matches!(g.accept(&wire,b""),Err(AuthenticationError::Input(_))));
+        assert!(matches!(g.accept(&wire,&vec![0;MAX_PROOF+1]),Err(AuthenticationError::Input(_))));
+        assert!(matches!(g.accept(&vec![0;MAX_FRAME+1],b"fixture-proof"),Err(AuthenticationError::Input(_))));
+        assert_eq!(calls.get(),0);
+        let mut changed = wire.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        assert!(matches!(g.accept(&changed,b"fixture-proof"),Err(AuthenticationError::ProofRejected)));
+        assert!(matches!(g.accept(&wire,b"wrong"),Err(AuthenticationError::ProofRejected)));
+        assert_eq!(g.generation().unwrap(),0);
+        assert_eq!(fs::read_dir(&checkpoints.0).unwrap().count(),0);
+        assert_eq!(g.accept(&wire,b"fixture-proof").unwrap().generation,1);
+        assert_eq!(g.state("t").unwrap(),Some(State::Pending));
+        assert!(matches!(g.accept(&wire,b"fixture-proof"),Err(AuthenticationError::Admission(_))));
+        assert_eq!(g.generation().unwrap(),1);
+    }
+
+    #[test]
+    fn authenticated_wrong_tenant_session_audience_or_sender_is_rejected() {
+        let wire = task("t").encode().unwrap();
+        let expected = authentication_transcript(&scope(),&wire).unwrap();
+        for (peer,principal) in [
+            (AuthenticationScope::new("other","session-1","gateway").unwrap(),"a"),
+            (AuthenticationScope::new("tenant","other","gateway").unwrap(),"a"),
+            (AuthenticationScope::new("tenant","session-1","other").unwrap(),"a"),
+            (scope(),"b"),
+        ] {
+            let checkpoints = TestDir::new();
+            let records = TestDir::new();
+            let (mut g,_) = create(&checkpoints,&records,expected.clone(),peer,principal);
+            let result = g.accept(&wire,b"fixture-proof");
+            if principal == "a" { assert!(matches!(result,Err(AuthenticationError::ScopeMismatch))); }
+            else { assert!(matches!(result,Err(AuthenticationError::SenderMismatch))); }
+            assert_eq!(g.generation().unwrap(),0);
+            assert_eq!(fs::read_dir(&checkpoints.0).unwrap().count(),0);
+        }
+    }
+
+    #[test]
+    fn authentication_does_not_make_malformed_envelope_valid() {
+        let checkpoints = TestDir::new();
+        let records = TestDir::new();
+        let wire = vec![0;18];
+        let (mut g,calls) = create(&checkpoints,&records,authentication_transcript(&scope(),&wire).unwrap(),scope(),"a");
+        assert!(matches!(g.accept(&wire,b"fixture-proof"),Err(AuthenticationError::Input(_))));
+        assert_eq!(calls.get(),1);
+        assert_eq!(g.generation().unwrap(),0);
+    }
+}
