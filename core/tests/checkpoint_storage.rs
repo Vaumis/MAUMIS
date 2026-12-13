@@ -114,3 +114,53 @@ fn direct_symlink_is_not_a_checkpoint() {
     std::os::unix::fs::symlink(&path, &alias).unwrap();
     assert!(load_trusted(&alias).is_err());
 }
+
+#[test]
+fn stored_admission_rolls_back_quota_and_id_on_prepublication_failure() {
+    use maumis_core::stored_gateway::{AdmissionError, StoredGateway};
+    let dir = TestDir::new();
+    let collision = dir.0.join("collision");
+    let first = dir.0.join("first");
+    let unwanted = dir.0.join("unwanted");
+    fs::write(&collision, b"existing").unwrap();
+    let mut g = StoredGateway::new();
+    g.grant("a".into(), "b".into(), 1).unwrap();
+    assert!(matches!(g.accept_and_save(&collision, "a", &task("t")),
+        Err(AdmissionError::Storage(PublishError::BeforePublish(_)))));
+    assert!(!g.is_halted());
+    assert_eq!(g.state("t").unwrap(), None);
+    assert_eq!(fs::read(&collision).unwrap(), b"existing");
+    // Same ID and original quota can be used once after known prepublication failure.
+    g.accept_and_save(&first, "a", &task("t")).unwrap();
+    assert_eq!(g.state("t").unwrap(), Some(State::Pending));
+    assert_eq!(load_trusted(&first).unwrap().state("t"), Some(State::Pending));
+    assert!(matches!(g.accept_and_save(&unwanted, "a", &task("new")),
+        Err(AdmissionError::Rejected("task quota exhausted"))));
+    assert!(!unwanted.exists());
+}
+
+#[test]
+fn stored_result_not_completed_until_successful_publication_and_reload_rejects_replay() {
+    use maumis_core::stored_gateway::{AdmissionError, StoredGateway};
+    let dir = TestDir::new();
+    let first = dir.0.join("first");
+    let second = dir.0.join("second");
+    let unwanted = dir.0.join("unwanted");
+    let mut g = StoredGateway::new();
+    g.grant("a".into(), "b".into(), 1).unwrap();
+    g.accept_and_save(&first, "a", &task("t")).unwrap();
+    assert!(matches!(g.accept_and_save(&first, "b", &result()),
+        Err(AdmissionError::Storage(PublishError::BeforePublish(_)))));
+    assert_eq!(g.state("t").unwrap(), Some(State::Pending));
+    assert_eq!(load_trusted(&first).unwrap().state("t"), Some(State::Pending));
+    g.accept_and_save(&second, "b", &result()).unwrap();
+    assert_eq!(g.state("t").unwrap(), Some(State::Completed));
+    drop(g);
+    let mut restored = StoredGateway::restore_trusted(&second).unwrap();
+    assert_eq!(restored.state("t").unwrap(), Some(State::Completed));
+    assert!(matches!(restored.accept_and_save(&unwanted, "b", &result()),
+        Err(AdmissionError::Rejected("duplicate message"))));
+    assert!(matches!(restored.accept_and_save(&unwanted, "a", &task("other")),
+        Err(AdmissionError::Rejected("no task grant"))));
+    assert!(!unwanted.exists());
+}
