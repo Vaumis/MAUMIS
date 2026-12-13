@@ -1,6 +1,6 @@
 //! Experimental consecutive local checkpoint generations.
 //! Requires an independently trusted expected generation and a private single-writer directory.
-use crate::{message::Envelope, semantic::Payload, session::State, stored_gateway::{AdmissionError, StoredGateway}};
+use crate::{checkpoint_storage::load_trusted, message::Envelope, semantic::Payload, session::State, stored_gateway::{AdmissionError, StoredGateway}};
 use std::{fmt, fs, io, path::{Path, PathBuf}, time::Duration};
 
 pub const MAX_GENERATION: u16 = 4096;
@@ -93,6 +93,18 @@ impl GenerationGateway {
             return Err(invalid("checkpoint generation/count mismatch"));
         }
         Ok(Self { dir: dir.to_owned(), generation: expected, inner, blocked: false })
+    }
+
+    /// Verify live inventory and exact current disk bytes against committed memory.
+    pub(crate) fn verified_checkpoint(&self) -> io::Result<Vec<u8>> {
+        let bytes = self.inner.checkpoint_bytes().map_err(io::Error::other)?;
+        if self.is_halted() { return Err(invalid("checkpoint reconciliation required")); }
+        validate_inventory(&self.dir, self.generation)?;
+        if self.generation != 0 {
+            let on_disk = load_trusted(&self.dir.join(name(self.generation)))?.checkpoint();
+            if on_disk != bytes { return Err(invalid("current checkpoint does not match memory")); }
+        }
+        Ok(bytes)
     }
 
     pub fn is_halted(&self) -> bool { self.blocked || self.inner.is_halted() }
