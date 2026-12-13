@@ -239,3 +239,118 @@ fn unexpected_stage_halts_live_gateway_and_prevents_automatic_resume() {
     assert!(matches!(g.accept("a",&task("t")), Err(GenerationError::Admission(AdmissionError::Halted))));
     assert!(matches!(g.state("t"), Err(AdmissionError::Halted)));
 }
+
+mod anchor_tests {
+    use super::*;
+    use maumis_core::{
+        anchored_gateway::{AnchorRecord, AnchoredError, AnchoredGateway, TrustedAnchor},
+        generation_gateway::GenerationGateway,
+        stored_gateway::AdmissionError,
+    };
+    use std::{cell::RefCell, io, rc::Rc};
+
+    // This is a deterministic fault-injectable fake ONLY; not durable/authenticated.
+    #[derive(Clone, Copy)]
+    enum Fault { None, FailBefore, FailAfter, FalseSuccess }
+    struct MockState { record: AnchorRecord, fault: Fault, cas_calls: usize }
+    #[derive(Clone)]
+    struct FakeAnchor(Rc<RefCell<MockState>>);
+    impl FakeAnchor {
+        fn new() -> Self {
+            Self(Rc::new(RefCell::new(MockState { record: AnchorRecord::genesis(), fault: Fault::None, cas_calls: 0 })))
+        }
+    }
+    impl TrustedAnchor for FakeAnchor {
+        fn read_current(&mut self) -> io::Result<AnchorRecord> { Ok(self.0.borrow().record.clone()) }
+        fn compare_and_advance(&mut self, expected: &AnchorRecord, next: &AnchorRecord) -> io::Result<()> {
+            let mut s = self.0.borrow_mut();
+            s.cas_calls += 1;
+            if &s.record != expected || expected.generation.checked_add(1) != Some(next.generation) {
+                return Err(io::Error::other("injected CAS conflict"));
+            }
+            match s.fault {
+                Fault::FailBefore => Err(io::Error::other("injected before anchor commit")),
+                Fault::FalseSuccess => Ok(()),
+                Fault::None | Fault::FailAfter => {
+                    s.record = next.clone();
+                    if matches!(s.fault, Fault::FailAfter) { Err(io::Error::other("injected lost acknowledgement")) }
+                    else { Ok(()) }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn success_requires_anchor_advance_and_reload_matches_exact_metadata() {
+        let dir = TestDir::new();
+        let anchor = FakeAnchor::new();
+        let mut g = AnchoredGateway::start_empty(&dir.0, anchor.clone()).unwrap();
+        assert!(g.accept("a", &task("t")).is_err());
+        assert_eq!(anchor.0.borrow().cas_calls, 0);
+        g.grant("a".into(),"b".into(),1).unwrap();
+        assert_eq!(g.accept("a",&task("t")).unwrap().generation, 1);
+        assert_eq!(anchor.0.borrow().record.checkpoint, fs::read(dir.0.join("checkpoint-0001.mmsc")).unwrap());
+        assert_eq!(g.accept("b",&result()).unwrap().generation, 2);
+        drop(g);
+        let mut g = AnchoredGateway::restore(&dir.0, anchor.clone()).unwrap();
+        assert_eq!(g.state("t").unwrap(), Some(State::Completed));
+        assert!(g.accept("b",&result()).is_err());
+        assert_eq!(anchor.0.borrow().cas_calls, 2);
+    }
+
+    #[test]
+    fn anchor_error_or_false_success_never_acknowledges_published_message() {
+        for fault in [Fault::FailBefore, Fault::FalseSuccess] {
+            let dir = TestDir::new();
+            let anchor = FakeAnchor::new();
+            let mut g = AnchoredGateway::start_empty(&dir.0, anchor.clone()).unwrap();
+            g.grant("a".into(),"b".into(),1).unwrap();
+            anchor.0.borrow_mut().fault = fault;
+            assert!(g.accept("a",&task("t")).is_err());
+            assert!(g.is_halted());
+            assert!(matches!(g.state("t"), Err(AdmissionError::Halted)));
+            assert!(matches!(g.accept("a",&task("next")), Err(AnchoredError::Halted)));
+            assert!(dir.0.join("checkpoint-0001.mmsc").exists());
+            assert_eq!(anchor.0.borrow().record.generation, 0);
+            assert!(AnchoredGateway::start_empty(&dir.0, anchor.clone()).is_err());
+            assert!(AnchoredGateway::restore(&dir.0, anchor).is_err());
+        }
+    }
+
+    #[test]
+    fn lost_anchor_ack_halts_then_verified_restore_rejects_replay() {
+        let dir = TestDir::new();
+        let anchor = FakeAnchor::new();
+        let mut g = AnchoredGateway::start_empty(&dir.0, anchor.clone()).unwrap();
+        g.grant("a".into(),"b".into(),1).unwrap();
+        anchor.0.borrow_mut().fault = Fault::FailAfter;
+        assert!(matches!(g.accept("a",&task("t")), Err(AnchoredError::Anchor(_))));
+        assert!(g.is_halted());
+        assert_eq!(anchor.0.borrow().record.generation, 1);
+        drop(g);
+        anchor.0.borrow_mut().fault = Fault::None;
+        let mut g = AnchoredGateway::restore(&dir.0, anchor.clone()).unwrap();
+        g.grant("a".into(),"b".into(),1).unwrap();
+        assert!(g.accept("a",&task("t")).is_err());
+        assert_eq!(anchor.0.borrow().cas_calls, 1);
+    }
+
+    #[test]
+    fn same_generation_different_checkpoint_and_live_tamper_are_rejected() {
+        let dir = TestDir::new();
+        let other = TestDir::new();
+        let anchor = FakeAnchor::new();
+        let mut g = AnchoredGateway::start_empty(&dir.0, anchor.clone()).unwrap();
+        g.grant("a".into(),"b".into(),2).unwrap();
+        g.accept("a",&task("t")).unwrap();
+        let mut other_g = GenerationGateway::start_empty(&other.0).unwrap();
+        other_g.grant("a".into(),"b".into(),1).unwrap();
+        other_g.accept("a",&task("other")).unwrap();
+        fs::copy(other.0.join("checkpoint-0001.mmsc"), dir.0.join("checkpoint-0001.mmsc")).unwrap();
+        assert!(matches!(AnchoredGateway::restore(&dir.0, anchor.clone()), Err(AnchoredError::Mismatch)));
+        assert!(matches!(g.accept("a",&task("next")), Err(AnchoredError::Local(_))));
+        assert!(g.is_halted());
+        assert!(!dir.0.join("checkpoint-0002.mmsc").exists());
+        assert_eq!(anchor.0.borrow().cas_calls, 1);
+    }
+}
