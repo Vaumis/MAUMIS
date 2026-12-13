@@ -15,3 +15,5 @@ pub mod transport;
 pub mod checkpoint_storage;
 
 pub mod stored_gateway;
+
+pub mod generation_gateway;
