@@ -3,6 +3,7 @@ use crate::{message::Envelope, policy::Gateway, semantic::Payload, session::Stat
 #[derive(Default)]
 pub struct TypedGateway { inner: Gateway }
 impl TypedGateway {
+    pub(crate) fn accepted_count(&self) -> usize { self.inner.accepted_count() }
     /// Private to the crate: used only to stage an admission before publication.
     pub(crate) fn staged_copy(&self) -> Self {
         Self { inner: self.inner.staged_copy() }
