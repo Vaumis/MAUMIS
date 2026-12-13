@@ -19,3 +19,5 @@ pub mod stored_gateway;
 pub mod generation_gateway;
 
 pub mod anchored_gateway;
+
+pub mod file_anchor;
