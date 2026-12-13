@@ -16,7 +16,7 @@ MAUMIS is independent of VAUIL, VAUMIS accounts and commercial services. VAUIL w
 - [Development and coordination](AGENTS.md)
 - [Existing prototype and migration](docs/PROVENANCE.md)
 
-English normative documentation and Persian support are proposed. Apache-2.0 is proposed; verify licensing before distributing code. No mandatory telemetry or cloud service.
+English normative documentation and Persian support are proposed. Apache-2.0 is owner-approved; see [LICENSE](LICENSE). Imported prototype attribution review remains a release gate. No mandatory telemetry or cloud service.
 
 - [Persian foundation](docs/fa/FOUNDATION.md)
 - [Development handoff](docs/HANDOFF.md)
