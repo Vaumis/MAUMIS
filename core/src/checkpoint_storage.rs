@@ -53,8 +53,12 @@ fn sync_parent(_path: &Path) -> io::Result<()> {
 /// Requires a private, pre-existing directory, one trusted writer, and hard-link support.
 /// No path, permission, or generation may be selected by an untrusted peer.
 pub fn save_new(path: &Path, gateway: &TypedGateway) -> Result<(), PublishError> {
+    publish_bytes(path, &gateway.checkpoint())
+}
+
+/// Shared internal non-replacing publication primitive; callers validate semantics.
+pub(crate) fn publish_bytes(path: &Path, bytes: &[u8]) -> Result<(), PublishError> {
     let stage = staging_path(path).map_err(PublishError::BeforePublish)?;
-    let bytes = gateway.checkpoint();
     if bytes.len() > MAX_CHECKPOINT {
         return Err(PublishError::BeforePublish(invalid("checkpoint size")));
     }
@@ -67,7 +71,7 @@ pub fn save_new(path: &Path, gateway: &TypedGateway) -> Result<(), PublishError>
     }
     // create_new also refuses an existing staging symlink or orphan.
     let mut file = options.open(&stage).map_err(PublishError::BeforePublish)?;
-    let written = file.write_all(&bytes).and_then(|()| file.sync_all());
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
     if let Err(e) = written {
         let _ = fs::remove_file(&stage);
