@@ -11,3 +11,5 @@ pub mod typed;
 pub mod typed_gateway;
 
 pub mod transport;
+
+pub mod checkpoint_storage;
