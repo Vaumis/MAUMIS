@@ -39,6 +39,7 @@ pub struct StoredGateway {
     halted: bool,
 }
 impl StoredGateway {
+    pub(crate) fn accepted_count(&self) -> usize { self.inner.accepted_count() }
     /// Start fresh ONLY if the host verified there is no existing session.
     pub fn new() -> Self { Self::default() }
 
