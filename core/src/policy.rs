@@ -12,6 +12,7 @@ pub struct Gateway {
     grants:BTreeMap<(String,String),Grant>,
 }
 impl Gateway {
+    pub(crate) fn accepted_count(&self) -> usize { self.session.accepted_count() }
     /// Keep original quota and monotonic grant expiry while staging a transaction.
     pub(crate) fn staged_copy(&self) -> Self {
         Self { session: self.session.staged_copy(), grants: self.grants.clone() }
