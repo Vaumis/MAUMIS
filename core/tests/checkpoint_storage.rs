@@ -354,3 +354,90 @@ mod anchor_tests {
         assert_eq!(anchor.0.borrow().cas_calls, 1);
     }
 }
+
+mod file_anchor_tests {
+    use super::*;
+    use maumis_core::{
+        anchored_gateway::{AnchorRecord, AnchoredGateway, TrustedAnchor},
+        file_anchor::FileAnchor,
+    };
+
+    fn record_one(id: &str) -> AnchorRecord {
+        let mut g = TypedGateway::default();
+        g.grant("a".into(),"b".into(),1).unwrap();
+        g.accept("a",&task(id)).unwrap();
+        AnchorRecord { generation: 1, checkpoint: g.checkpoint() }
+    }
+
+    #[test]
+    fn persistent_anchor_and_checkpoint_reopen_together() {
+        let checkpoints = TestDir::new();
+        let records = TestDir::new();
+        assert!(FileAnchor::open(&records.0).is_err());
+        let anchor = FileAnchor::provision_empty(&records.0).unwrap();
+        assert!(FileAnchor::provision_empty(&records.0).is_err());
+        let mut g = AnchoredGateway::start_empty(&checkpoints.0, anchor).unwrap();
+        g.grant("a".into(),"b".into(),1).unwrap();
+        g.accept("a",&task("t")).unwrap();
+        g.accept("b",&result()).unwrap();
+        drop(g);
+        let mut anchor = FileAnchor::open(&records.0).unwrap();
+        let record = anchor.read_current().unwrap();
+        assert_eq!(record.generation, 2);
+        assert_eq!(record.checkpoint, fs::read(checkpoints.0.join("checkpoint-0002.mmsc")).unwrap());
+        let mut restored = AnchoredGateway::restore(&checkpoints.0, anchor).unwrap();
+        assert_eq!(restored.state("t").unwrap(), Some(State::Completed));
+        assert!(restored.accept("b",&result()).is_err());
+        assert_eq!(restored.generation().unwrap(), 2);
+    }
+
+    #[test]
+    fn stale_cas_and_wrong_records_never_replace_published_anchor() {
+        let dir = TestDir::new();
+        let mut first = FileAnchor::provision_empty(&dir.0).unwrap();
+        let mut second = FileAnchor::open(&dir.0).unwrap();
+        let expected = second.read_current().unwrap();
+        let candidate = record_one("t");
+        let mut wrong = record_one("wrong");
+        wrong.generation = 2;
+        assert!(first.compare_and_advance(&expected,&wrong).is_err());
+        assert!(first.compare_and_advance(&expected,&expected).is_err());
+        first.compare_and_advance(&expected,&candidate).unwrap();
+        assert!(second.compare_and_advance(&expected,&record_one("other")).is_err());
+        let current = second.read_current().unwrap();
+        assert!(current == candidate);
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn anchor_unchanged_while_local_rolls_back_rejects_restore() {
+        let checkpoints = TestDir::new();
+        let records = TestDir::new();
+        let anchor = FileAnchor::provision_empty(&records.0).unwrap();
+        let mut g = AnchoredGateway::start_empty(&checkpoints.0, anchor).unwrap();
+        g.grant("a".into(),"b".into(),1).unwrap();
+        g.accept("a",&task("t")).unwrap();
+        g.accept("b",&result()).unwrap();
+        drop(g);
+        fs::remove_file(checkpoints.0.join("checkpoint-0002.mmsc")).unwrap();
+        assert!(AnchoredGateway::restore(&checkpoints.0, FileAnchor::open(&records.0).unwrap()).is_err());
+    }
+
+    #[test]
+    fn anchor_inventory_and_malformed_latest_fail_closed() {
+        let dir = TestDir::new();
+        let mut anchor = FileAnchor::provision_empty(&dir.0).unwrap();
+        anchor.compare_and_advance(&AnchorRecord::genesis(), &record_one("t")).unwrap();
+        let stage = dir.0.join("anchor-0002.mmsc.maumis-stage");
+        fs::write(&stage,b"orphan").unwrap();
+        assert!(anchor.read_current().is_err());
+        assert!(FileAnchor::open(&dir.0).is_err());
+        fs::remove_file(stage).unwrap();
+        let latest = dir.0.join("anchor-0001.mmsc");
+        fs::write(&latest,b"truncated").unwrap();
+        assert!(FileAnchor::open(&dir.0).is_err());
+        fs::write(&latest,record_one("t").checkpoint).unwrap();
+        fs::remove_file(dir.0.join("anchor-0000.mmsc")).unwrap();
+        assert!(FileAnchor::open(&dir.0).is_err());
+    }
+}
