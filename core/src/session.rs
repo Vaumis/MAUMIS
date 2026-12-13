@@ -3,10 +3,15 @@ use crate::message::{Envelope,Kind};
 use std::collections::{BTreeMap,BTreeSet};
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
 pub enum State { Pending, Completed, Cancelled, Failed }
+#[derive(Clone)]
 struct Task { sender:String, recipient:String, state:State }
 #[derive(Default)]
 pub struct Session { seen:BTreeSet<String>, tasks:BTreeMap<String,Task> }
 impl Session {
+    /// Internal staging copy; never expose a second admission authority.
+    pub(crate) fn staged_copy(&self) -> Self {
+        Self { seen: self.seen.clone(), tasks: self.tasks.clone() }
+    }
     pub fn accept(&mut self,principal:&str,m:&Envelope)->Result<(),&'static str>{
         m.validate()?;
         if principal!=m.sender{return Err("principal mismatch");}
