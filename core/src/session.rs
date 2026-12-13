@@ -8,6 +8,7 @@ struct Task { sender:String, recipient:String, state:State }
 #[derive(Default)]
 pub struct Session { seen:BTreeSet<String>, tasks:BTreeMap<String,Task> }
 impl Session {
+    pub(crate) fn accepted_count(&self) -> usize { self.seen.len() }
     /// Internal staging copy; never expose a second admission authority.
     pub(crate) fn staged_copy(&self) -> Self {
         Self { seen: self.seen.clone(), tasks: self.tasks.clone() }
